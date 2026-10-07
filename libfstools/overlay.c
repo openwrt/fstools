@@ -22,7 +22,6 @@
 #include <stdio.h>
 #include <unistd.h>
 #include <stdlib.h>
-#include <glob.h>
 #include <errno.h>
 #include <dirent.h>
 #include <fcntl.h>
@@ -30,10 +29,6 @@
 #include "libfstools.h"
 #include "volume.h"
 #include "common.h"
-
-#ifndef GLOB_ONLYDIR
-#define GLOB_ONLYDIR 0x100
-#endif
 
 #define SWITCH_JFFS2 "/tmp/.switch_jffs2"
 #define OVERLAYDIR "/rom/overlay"
@@ -73,48 +68,40 @@ handle_rmdir(const char *dir)
 void
 foreachdir(const char *dir, int (*cb)(const char*))
 {
-	static char *globdir = NULL;
-	static size_t globdirlen = 0;
-	struct stat s = { 0 };
-	size_t dirlen = strlen(dir);
-	glob_t gl;
-	int j;
+	struct dirent *dt;
+	struct stat st;
+	char *path;
+	DIR *d;
 
-	if (dirlen + sizeof("/*") > globdirlen) {
-		/* Alloc extra 256 B to avoid too many reallocs */
-		size_t len = dirlen + sizeof("/*") + 256;
-		char *tmp;
-
-		tmp = realloc(globdir, len);
-		if (!tmp)
-			return;
-		globdir = tmp;
-		globdirlen = len;
-	}
-
-	sprintf(globdir, "%s/*", dir);
-
-	/* Include GLOB_MARK as callbacks expect a trailing slash */
-	if (!glob(globdir, GLOB_NOESCAPE | GLOB_MARK | GLOB_ONLYDIR, NULL, &gl))
-		for (j = 0; j < gl.gl_pathc; j++) {
-			char *dir = gl.gl_pathv[j];
-			int len = strlen(gl.gl_pathv[j]);
-			int err;
-
-			/* Quick way of skipping files */
-			if (dir[len - 1] != '/')
+	/*
+	 * Read the directory instead of globbing its entries: a wildcard
+	 * does not match hidden directories, and glob() would take any
+	 * "*", "?" or "[" in <dir> as a pattern
+	 */
+	d = opendir(dir);
+	if (d) {
+		while ((dt = readdir(d)) != NULL) {
+			if (!strcmp(dt->d_name, ".") || !strcmp(dt->d_name, ".."))
 				continue;
 
-			/* lstat needs path without a trailing slash */
-			if (len > 1)
-				dir[len - 1] = '\0';
-			err = lstat(gl.gl_pathv[j], &s);
-			if (len > 1)
-				dir[len - 1] = '/';
+			/* Do not follow symlinks to directories */
+			if (fstatat(dirfd(d), dt->d_name, &st, AT_SYMLINK_NOFOLLOW) ||
+			    !S_ISDIR(st.st_mode))
+				continue;
 
-			if (!err && !S_ISLNK(s.st_mode))
-				foreachdir(gl.gl_pathv[j], cb);
+			/* Callbacks expect a trailing slash */
+			path = malloc(strlen(dir) + strlen(dt->d_name) + 3);
+			if (!path)
+				continue;
+
+			sprintf(path, "%s/%s/", dir, dt->d_name);
+			foreachdir(path, cb);
+			free(path);
+		}
+
+		closedir(d);
 	}
+
 	cb(dir);
 }
 
