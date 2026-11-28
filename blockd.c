@@ -286,6 +286,30 @@ static void vlist_nop_update(struct vlist_tree *tree,
 
 VLIST_TREE(devices, avl_strcmp, vlist_nop_update, false, false);
 
+static bool
+device_unchanged(const char *devname, struct blob_attr *msg)
+{
+	char path[PATH_MAX], buf[PATH_MAX];
+	struct device *device;
+	ssize_t len;
+
+	device = vlist_find(&devices, devname, device, node);
+	if (!device || !blob_attr_equal(device->msg, msg))
+		return false;
+
+	if (!device->autofs)
+		return true;
+
+	len = readlink(device->target, buf, sizeof(buf) - 1);
+	if (len < 0)
+		return false;
+
+	buf[len] = '\0';
+	snprintf(path, sizeof(path), "/tmp/run/blockd/%s", device->name);
+
+	return !strcmp(buf, path);
+}
+
 static int
 block_hotplug(struct ubus_context *ctx, struct ubus_object *obj,
 	      struct ubus_request_data *req, const char *method,
@@ -304,6 +328,9 @@ block_hotplug(struct ubus_context *ctx, struct ubus_object *obj,
 		return UBUS_STATUS_INVALID_ARGUMENT;
 
 	devname = blobmsg_get_string(data[MOUNT_DEVICE]);
+
+	if (!data[MOUNT_REMOVE] && device_unchanged(devname, msg))
+		return 0;
 
 	if (data[MOUNT_TARGET]) {
 		target = blobmsg_get_string(data[MOUNT_TARGET]);
