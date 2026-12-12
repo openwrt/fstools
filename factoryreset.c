@@ -103,6 +103,7 @@ static int jffs2_mark(struct volume *v)
 int main(int argc, char **argv)
 {
 	struct volume *v;
+	char dataname[FSTOOLS_OVERLAY_NAME_LEN] = "rootfs_data";
 	int ch, yes = 0, reset = 0, keep = 0;
 
 	if (!strcmp(basename(argv[0]), "jffs2reset"))
@@ -128,7 +129,7 @@ int main(int argc, char **argv)
 
 	/*
 	 * TODO: Currently this only checks if kernel supports OverlayFS. We
-	 * should check if there is a mount point using it with rootfs_data
+	 * should check if there is a mount point using the overlay volume
 	 * as upperdir.
 	 */
 	if (find_filesystem("overlay")) {
@@ -136,9 +137,14 @@ int main(int argc, char **argv)
 		return -1;
 	}
 
-	v = volume_find("rootfs_data");
+	if (!fstools_overlay_name(dataname, sizeof(dataname))) {
+		ULOG_ERR("invalid fstools_overlay_name\n");
+		return -1;
+	}
+
+	v = volume_find(dataname);
 	if (!v) {
-		ULOG_ERR("MTD partition 'rootfs_data' not found\n");
+		ULOG_ERR("overlay volume '%s' not found\n", dataname);
 		return -1;
 	}
 

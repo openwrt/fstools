@@ -36,10 +36,22 @@
 #include "libfstools/volume.h"
 #include "libfstools/snapshot.h"
 
+static struct volume *snapshot_volume_find(void)
+{
+	char dataname[FSTOOLS_OVERLAY_NAME_LEN] = "rootfs_data";
+
+	if (!fstools_overlay_name(dataname, sizeof(dataname))) {
+		ULOG_ERR("invalid fstools_overlay_name\n");
+		return NULL;
+	}
+
+	return volume_find(dataname);
+}
+
 static int
 config_write(int argc, char **argv)
 {
-	struct volume *v = volume_find("rootfs_data");
+	struct volume *v = snapshot_volume_find();
 	int ret;
 
 	if (!v)
@@ -56,7 +68,7 @@ config_write(int argc, char **argv)
 static int
 config_read(int argc, char **argv)
 {
-	struct volume *v = volume_find("rootfs_data");
+	struct volume *v = snapshot_volume_find();
 	struct file_header conf, sentinel;
 	int next, block, ret = 0;
 	uint32_t seq;
@@ -84,7 +96,7 @@ config_read(int argc, char **argv)
 static int
 snapshot_write(int argc, char **argv)
 {
-	struct volume *v = volume_find("rootfs_data");
+	struct volume *v = snapshot_volume_find();
 	int block, ret;
 	uint32_t seq;
 
@@ -117,9 +129,9 @@ snapshot_mark(int argc, char **argv)
 	if (getchar() != 'y')
 		return -1;
 
-	v = volume_find("rootfs_data");
+	v = snapshot_volume_find();
 	if (!v) {
-		ULOG_ERR("MTD partition 'rootfs_data' not found\n");
+		ULOG_ERR("overlay volume not found\n");
 		return -1;
 	}
 
@@ -146,7 +158,7 @@ snapshot_mark(int argc, char **argv)
 static int
 snapshot_read(int argc, char **argv)
 {
-	struct volume *v = volume_find("rootfs_data");;
+	struct volume *v = snapshot_volume_find();
 	int block = 0, ret = 0;
 	char file[64];
 
@@ -179,7 +191,7 @@ out:
 static int
 snapshot_info(void)
 {
-	struct volume *v = volume_find("rootfs_data");
+	struct volume *v = snapshot_volume_find();
 	struct file_header hdr = { 0 }, conf;
 	int block = 0;
 

@@ -45,6 +45,7 @@
 #include <libubus.h>
 
 #include "probe.h"
+#include "libfstools/libfstools.h"
 
 #define AUTOFS_MOUNT_PATH       "/tmp/run/blockd/"
 #define NETMOUNT_STATE          "/var/run/blockd.netmounts"
@@ -662,6 +663,7 @@ static bool mtdblock_is_nand(char *mtdnum)
 {
 	char tmppath[64];
 	char buf[16];
+	char dataname[sizeof(buf)] = "rootfs_data";
 	FILE *fp;
 
 	snprintf(tmppath, sizeof(tmppath) - 1, "/sys/class/mtd/mtd%s/type", mtdnum);
@@ -686,7 +688,7 @@ static bool mtdblock_is_nand(char *mtdnum)
 
 	/*
 	 * --- CUT HERE ---
-	 * Keep probing rootfs and rootfs_data in the meantime to not break
+	 * Keep probing rootfs and the overlay volume to not break
 	 * devices using JFFS2 on NAND but only trigger the kernel warnings.
 	 * Remove this once all devices using JFFS2 and squashfs directly on
 	 * NAND have been converted to UBI.
@@ -704,8 +706,10 @@ static bool mtdblock_is_nand(char *mtdnum)
 	buf[sizeof(buf) - 1] = '\0'; /* make sure buf is 0-terminated */
 	buf[strlen(buf) - 1] = '\0'; /* strip final char (newline) */
 
-	/* only return true if name differs from 'rootfs' and 'rootfs_data' */
-	if (strcmp(buf, "rootfs") && strcmp(buf, "rootfs_data"))
+	/* Keep probing rootfs and the selected overlay on NAND. */
+	if (!fstools_overlay_name(dataname, sizeof(dataname)))
+		return true;
+	if (strcmp(buf, "rootfs") && strcmp(buf, dataname))
 		return true;
 
 	/* --- CUT HERE --- */
@@ -802,7 +806,7 @@ static struct probe_info* find_block_info(char *uuid, char *label, char *path)
 	return NULL;
 }
 
-static char* find_mount_point(char *block)
+static char* block_find_mount_point(char *block)
 {
 	FILE *fp = fopen("/proc/self/mountinfo", "r");
 	static char line[256];
@@ -937,7 +941,7 @@ static int print_block_uci(struct probe_info *pr)
 	if (!strcmp(pr->type, "swap")) {
 		printf("config 'swap'\n");
 	} else {
-		char *mp = find_mount_point(pr->dev);
+		char *mp = block_find_mount_point(pr->dev);
 
 		printf("config 'mount'\n");
 		if (mp) {
@@ -960,7 +964,7 @@ static int print_block_info(struct probe_info *pr)
 {
 	static char *mp;
 
-	mp = find_mount_point(pr->dev);
+	mp = block_find_mount_point(pr->dev);
 	printf("%s:", pr->dev);
 	if (pr->uuid)
 		printf(" UUID=\"%s\"", pr->uuid);
@@ -1453,7 +1457,7 @@ static int mount_device(struct probe_info *pr, const char *options, int type)
 	if (m && m->extroot)
 		return -1;
 
-	mp = find_mount_point(pr->dev);
+	mp = block_find_mount_point(pr->dev);
 	if (mp) {
 		if (m && m->type == TYPE_MOUNT && m->target && strcmp(m->target, mp)) {
 			ULOG_ERR("%s is already mounted on %s\n", pr->dev, mp);
@@ -1557,12 +1561,12 @@ static int umount_device(char *path, int type, bool all)
 	int err;
 
 	if (strlen(path) > 5 && !strncmp("/dev/", path, 5)) {
-		mp = find_mount_point(path);
+		mp = block_find_mount_point(path);
 	} else {
 		devpath = malloc(strlen(path) + 6);
 		strcpy(devpath, "/dev/");
 		strcat(devpath, path);
-		mp = find_mount_point(devpath);
+		mp = block_find_mount_point(devpath);
 		free(devpath);
 	}
 
@@ -1615,7 +1619,7 @@ static int netmount_mount(const char *key, int type)
 	if (!m || type != TYPE_AUTOFS)
 		return -1;
 
-	mp = find_mount_point(m->source);
+	mp = block_find_mount_point(m->source);
 
 	if (mp) {
 		free(mp);
@@ -1651,7 +1655,7 @@ static int netmount_umount(const char *key)
 	if (!m)
 		return -1;
 
-	mp = find_mount_point(m->source);
+	mp = block_find_mount_point(m->source);
 
 	if (!mp)
 		return 0;
@@ -1810,7 +1814,7 @@ static int main_autofs(int argc, char **argv)
 				continue;
 
 			blockd_notify("hotplug", pr->dev, m, pr);
-			if ((!m || !m->autofs) && (mp = find_mount_point(pr->dev))) {
+			if ((!m || !m->autofs) && (mp = block_find_mount_point(pr->dev))) {
 				blockd_notify("mount", pr->dev, NULL, NULL);
 				free(mp);
 			}
@@ -2069,7 +2073,7 @@ static int check_extroot(char *path)
 /*
  * Read info about extroot from UCI (using prefix) and mount it.
  */
-static int mount_extroot(char *cfg)
+static int block_mount_extroot(char *cfg)
 {
 	char overlay[] = "/tmp/extroot/overlay";
 	char mnt[] = "/tmp/extroot/mnt";
@@ -2155,6 +2159,8 @@ static int main_extroot(int argc, char **argv)
 {
 	struct probe_info *pr;
 	char blkdev_path[32] = { 0 };
+	char dataname[FSTOOLS_OVERLAY_NAME_LEN] = "rootfs_data";
+	char mtdname[FSTOOLS_OVERLAY_NAME_LEN + 2]; /* quotes around dataname */
 	int err = -1;
 #ifdef UBIFS_EXTROOT
 	libubi_t libubi;
@@ -2168,6 +2174,11 @@ static int main_extroot(int argc, char **argv)
 		return -1;
 	}
 
+	if (!fstools_overlay_name(dataname, sizeof(dataname))) {
+		ULOG_ERR("invalid fstools_overlay_name\n");
+		return -1;
+	}
+
 	make_devs();
 	cache_load(1);
 
@@ -2175,17 +2186,18 @@ static int main_extroot(int argc, char **argv)
 	ulog_threshold(LOG_INFO);
 
 	/* try the currently mounted overlay if exists */
-	err = mount_extroot("/tmp/overlay");
+	err = block_mount_extroot("/tmp/overlay");
 	if (!err)
 	    return err;
 
 	/*
-	 * Look for "rootfs_data". We will want to mount it and check for
-	 * extroot configuration.
+	 * Look for the selected overlay volume and check for its extroot
+	 * configuration.
 	 */
 
 	/* Start with looking for MTD partition */
-	find_block_mtd("\"rootfs_data\"", blkdev_path, sizeof(blkdev_path));
+	snprintf(mtdname, sizeof(mtdname), "\"%s\"", dataname);
+	find_block_mtd(mtdname, blkdev_path, sizeof(blkdev_path));
 	if (blkdev_path[0]) {
 		pr = find_block_info(NULL, NULL, blkdev_path);
 		if (pr && !strcmp(pr->type, "jffs2")) {
@@ -2197,7 +2209,7 @@ static int main_extroot(int argc, char **argv)
 			 */
 			mkdir_p(cfg, 0755);
 			if (!mount(blkdev_path, cfg, "jffs2", MS_NOATIME, NULL)) {
-				err = mount_extroot(cfg);
+				err = block_mount_extroot(cfg);
 				umount2(cfg, MNT_DETACH);
 			}
 			if (err < 0)
@@ -2211,7 +2223,7 @@ static int main_extroot(int argc, char **argv)
 	/* ... but it also could be an UBI volume */
 	memset(blkdev_path, 0, sizeof(blkdev_path));
 	libubi = libubi_open();
-	find_block_ubi(libubi, "rootfs_data", blkdev_path, sizeof(blkdev_path));
+	find_block_ubi(libubi, dataname, blkdev_path, sizeof(blkdev_path));
 	libubi_close(libubi);
 	if (blkdev_path[0]) {
 		char cfg[] = "/tmp/ubifs_cfg";
@@ -2219,7 +2231,7 @@ static int main_extroot(int argc, char **argv)
 		/* Mount volume and try extroot (using fstab from that vol) */
 		mkdir_p(cfg, 0755);
 		if (!mount(blkdev_path, cfg, "ubifs", MS_NOATIME, NULL)) {
-			err = mount_extroot(cfg);
+			err = block_mount_extroot(cfg);
 			umount2(cfg, MNT_DETACH);
 		}
 		if (err < 0)
@@ -2230,7 +2242,7 @@ static int main_extroot(int argc, char **argv)
 #endif
 
 	/* As a last resort look for /etc/config/fstab on "rootfs" partition */
-	return mount_extroot(NULL);
+	return block_mount_extroot(NULL);
 }
 
 static int main_mount(int argc, char **argv)
