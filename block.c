@@ -662,7 +662,8 @@ static bool mtd_is_attached_to_ubi(const char *mtdnum)
 static bool mtdblock_is_nand(char *mtdnum)
 {
 	char tmppath[64];
-	char buf[16];
+	char buf[FSTOOLS_OVERLAY_NAME_LEN];
+	char dataname[FSTOOLS_OVERLAY_NAME_LEN] = "rootfs_data";
 	FILE *fp;
 
 	snprintf(tmppath, sizeof(tmppath) - 1, "/sys/class/mtd/mtd%s/type", mtdnum);
@@ -687,7 +688,7 @@ static bool mtdblock_is_nand(char *mtdnum)
 
 	/*
 	 * --- CUT HERE ---
-	 * Keep probing rootfs and rootfs_data in the meantime to not break
+	 * Keep probing rootfs and the overlay volume to not break
 	 * devices using JFFS2 on NAND but only trigger the kernel warnings.
 	 * Remove this once all devices using JFFS2 and squashfs directly on
 	 * NAND have been converted to UBI.
@@ -702,11 +703,12 @@ static bool mtdblock_is_nand(char *mtdnum)
 		return false;
 	}
 	fclose(fp);
-	buf[sizeof(buf) - 1] = '\0'; /* make sure buf is 0-terminated */
-	buf[strlen(buf) - 1] = '\0'; /* strip final char (newline) */
+	buf[strcspn(buf, "\n")] = '\0'; /* strip newline */
 
-	/* only return true if name differs from 'rootfs' and 'rootfs_data' */
-	if (strcmp(buf, "rootfs") && strcmp(buf, "rootfs_data"))
+	/* Keep probing rootfs and the selected overlay on NAND. */
+	if (strcmp(buf, "rootfs") &&
+	    (!fstools_overlay_name(dataname, sizeof(dataname)) ||
+	     strcmp(buf, dataname)))
 		return true;
 
 	/* --- CUT HERE --- */
@@ -2137,6 +2139,7 @@ static int main_extroot(int argc, char **argv)
 {
 	struct probe_info *pr;
 	char blkdev_path[32] = { 0 };
+	char dataname[FSTOOLS_OVERLAY_NAME_LEN] = "rootfs_data";
 	int err = -1;
 #ifdef UBIFS_EXTROOT
 	libubi_t libubi;
@@ -2147,6 +2150,11 @@ static int main_extroot(int argc, char **argv)
 
 	if (argc != 2) {
 		ULOG_ERR("Usage: block extroot\n");
+		return -1;
+	}
+
+	if (!fstools_overlay_name(dataname, sizeof(dataname))) {
+		ULOG_ERR("invalid fstools_overlay_name\n");
 		return -1;
 	}
 
@@ -2162,12 +2170,12 @@ static int main_extroot(int argc, char **argv)
 	    return err;
 
 	/*
-	 * Look for "rootfs_data". We will want to mount it and check for
-	 * extroot configuration.
+	 * Look for the selected overlay volume and check for its extroot
+	 * configuration.
 	 */
 
 	/* Start with looking for MTD partition */
-	find_block_mtd("rootfs_data", blkdev_path, sizeof(blkdev_path));
+	find_block_mtd(dataname, blkdev_path, sizeof(blkdev_path));
 	if (blkdev_path[0]) {
 		pr = find_block_info(NULL, NULL, blkdev_path);
 		if (pr && !strcmp(pr->type, "jffs2")) {
@@ -2193,7 +2201,7 @@ static int main_extroot(int argc, char **argv)
 	/* ... but it also could be an UBI volume */
 	memset(blkdev_path, 0, sizeof(blkdev_path));
 	libubi = libubi_open();
-	find_block_ubi(libubi, "rootfs_data", blkdev_path, sizeof(blkdev_path));
+	find_block_ubi(libubi, dataname, blkdev_path, sizeof(blkdev_path));
 	libubi_close(libubi);
 	if (blkdev_path[0]) {
 		char cfg[] = "/tmp/ubifs_cfg";

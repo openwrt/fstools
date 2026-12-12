@@ -24,8 +24,6 @@
 #include "libfstools/volume.h"
 #include "libfstools/common.h"
 
-#define BUFLEN 64
-
 /*
  * Called in the early (PREINIT) stage, when we immediately need some writable
  * filesystem.
@@ -33,14 +31,15 @@
 static int
 start(int argc, char *argv[3])
 {
-	char dataparam[BUFLEN];
-	char *dataname = "rootfs_data";
+	char dataname[FSTOOLS_OVERLAY_NAME_LEN] = "rootfs_data";
 	struct volume *root;
 	struct volume *data;
 	struct stat s;
 
-	if (get_var_from_file("/proc/cmdline", "fstools_overlay_name", dataparam, sizeof(dataparam)))
-		dataname = dataparam;
+	if (!fstools_overlay_name(dataname, sizeof(dataname))) {
+		ULOG_ERR("invalid fstools_overlay_name\n");
+		return -1;
+	}
 
 	data = volume_find(dataname);
 
@@ -63,13 +62,13 @@ start(int argc, char *argv[3])
 		      argc < 3 ? 0 : argv[2]);
 	}
 
-	/* Check for extroot config in rootfs before even trying rootfs_data */
+	/* Check for extroot config in rootfs before trying the overlay. */
 	if (!mount_extroot("")) {
 		ULOG_NOTE("switched to extroot\n");
 		return 0;
 	}
 
-	/* There isn't extroot, so just try to mount "rootfs_data" */
+	/* There isn't extroot, so try the selected overlay volume. */
 	volume_init(data);
 	switch (volume_identify(data)) {
 	case FS_NONE:
@@ -115,12 +114,13 @@ stop(int argc, char *argv[1])
 static int
 done(int argc, char *argv[1])
 {
-	char dataparam[BUFLEN];
-	char *dataname = "rootfs_data";
+	char dataname[FSTOOLS_OVERLAY_NAME_LEN] = "rootfs_data";
 	struct volume *v;
 
-	if (get_var_from_file("/proc/cmdline", "fstools_overlay_name", dataparam, sizeof(dataparam)))
-		dataname = dataparam;
+	if (!fstools_overlay_name(dataname, sizeof(dataname))) {
+		ULOG_ERR("invalid fstools_overlay_name\n");
+		return -1;
+	}
 
 	v = volume_find(dataname);
 
