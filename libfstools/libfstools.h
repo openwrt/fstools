@@ -64,4 +64,9 @@ enum fs_state fs_state_get(const char *dir);
 int fs_state_set(const char *dir, enum fs_state state);
 void selinux_restorecon(char *overlaydir);
 
+/* Largest buffer for an overlay name, including the terminating NUL */
+#define FSTOOLS_OVERLAY_NAME_LEN 256
+
+char *fstools_overlay_name(char *name, size_t len);
+
 #endif
