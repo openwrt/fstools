@@ -87,6 +87,23 @@ char *get_var_from_file(const char *filename, const char *name, char *out, int l
 	return NULL;
 }
 
+char *fstools_overlay_name(char *name, size_t len)
+{
+	/* one extra byte to detect a too long name */
+	char param[FSTOOLS_OVERLAY_NAME_LEN + 1];
+	size_t max = len < FSTOOLS_OVERLAY_NAME_LEN ? len : FSTOOLS_OVERLAY_NAME_LEN;
+
+	if (!get_var_from_file("/proc/cmdline", "fstools_overlay_name",
+			       param, sizeof(param)) || !param[0])
+		return name;
+
+	if (strlen(param) >= max)
+		return NULL;
+
+	strncpy(name, param, max);
+	return name;
+}
+
 int block_file_identify(FILE *f, uint64_t offset)
 {
 	uint32_t magic = 0;
