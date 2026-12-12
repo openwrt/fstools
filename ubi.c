@@ -24,6 +24,7 @@
 #include <libubox/ulog.h>
 
 #include "libubi/libubi-tiny.h"
+#include "libfstools/libfstools.h"
 
 static int print_usage(void)
 {
@@ -313,6 +314,8 @@ static int main_info(void)
 
 int main(int argc, char **argv)
 {
+	char dataname[UBI_MAX_VOLUME_NAME + 1] = "rootfs_data";
+
 	if (argc > 1 && !strcmp(argv[1], "info"))
 		return main_info();
 
@@ -326,7 +329,11 @@ int main(int argc, char **argv)
 		return main_image("rootfs", argv[2], NULL);
 
 	} else if (!strcmp(argv[1], "overlay")) {
-		return main_image("rootfs", argv[2], "rootfs_data");
+		if (!fstools_overlay_name(dataname, sizeof(dataname))) {
+			ULOG_ERR("invalid fstools_overlay_name\n");
+			return -1;
+		}
+		return main_image("rootfs", argv[2], dataname);
 
 	} else if (!strcmp(argv[1], "detach")) {
 		return main_detach(argv[2]);

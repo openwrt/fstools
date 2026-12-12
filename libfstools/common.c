@@ -2,6 +2,7 @@
 
 #include "common.h"
 #define BUFLEN 128
+#define EXT4_LABEL_MAX 16
 
 int read_uint_from_file(char *dirname, char *filename, unsigned int *i)
 {
@@ -85,6 +86,26 @@ char *get_var_from_file(const char *filename, const char *name, char *out, int l
 	}
 
 	return NULL;
+}
+
+char *fstools_overlay_name(char *name, size_t len)
+{
+	/* one extra byte to detect a too long name */
+	char param[FSTOOLS_OVERLAY_NAME_LEN + 1];
+	size_t max = len < FSTOOLS_OVERLAY_NAME_LEN ? len : FSTOOLS_OVERLAY_NAME_LEN;
+
+	if (!get_var_from_file("/proc/cmdline", "fstools_overlay_name",
+			       param, sizeof(param)) || !param[0])
+		return name;
+
+	if (strlen(param) >= max)
+		return NULL;
+
+	if (!fnmatch("*[!A-Za-z0-9_.-]*", param, 0))
+		return NULL;
+
+	strncpy(name, param, max);
+	return name;
 }
 
 int block_file_identify(FILE *f, uint64_t offset)
@@ -220,12 +241,19 @@ do_format:
 			if (use_f2fs_compression()) {
 				ULOG_INFO("f2fs overlay compression enabled\n");
 				snprintf(str, sizeof(str),
-					 "mkfs.f2fs -q -f -O extra_attr,compression -l rootfs_data %s", v->blk);
+					 "mkfs.f2fs -q -f -O extra_attr,compression -l %s %s",
+					 v->name, v->blk);
 			} else {
-				snprintf(str, sizeof(str), "mkfs.f2fs -q -f -l rootfs_data %s", v->blk);
+				snprintf(str, sizeof(str), "mkfs.f2fs -q -f -l %s %s", v->name, v->blk);
 			}
 		} else {
-			snprintf(str, sizeof(str), "mkfs.ext4 -q -F -L rootfs_data %s", v->blk);
+			if (strlen(v->name) > EXT4_LABEL_MAX) {
+				ULOG_ERR("overlay name %s is too long for an ext4 label (max %d)\n",
+					 v->name, EXT4_LABEL_MAX);
+				ret = -1;
+				break;
+			}
+			snprintf(str, sizeof(str), "mkfs.ext4 -q -F -L %s %s", v->name, v->blk);
 		}
 
 		ret = system(str);

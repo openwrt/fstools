@@ -158,7 +158,7 @@ static struct volume *partname_volume_find(char *name)
 
 	p->v.drv = &partname_driver;
 	p->v.blk = p->dev.devpathstr;
-	p->v.name = name;
+	p->v.name = strdup(name);
 
 	return &p->v;
 }
