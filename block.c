@@ -40,6 +40,7 @@
 #include <libubox/blobmsg_json.h>
 #include <libubox/list.h>
 #include <libubox/ulog.h>
+#include <libubox/usock.h>
 #include <libubox/utils.h>
 #include <libubox/vlist.h>
 #include <libubus.h>
@@ -2453,13 +2454,30 @@ static int main_swapoff(int argc, char **argv)
 	return 0;
 }
 
+/* syslog drops messages while the log service is not running, as at boot */
+static int log_channels(void)
+{
+	const char *preinit = getenv("PREINIT");
+	int fd;
+
+	if ((preinit && !strcmp(preinit, "1")) || isatty(STDOUT_FILENO))
+		return -1;
+
+	fd = usock(USOCK_UNIX | USOCK_UDP, "/dev/log", NULL);
+	if (fd < 0)
+		return ULOG_KMSG;
+
+	close(fd);
+	return -1;
+}
+
 int main(int argc, char **argv)
 {
 	char *base = basename(*argv);
 
 	umask(0);
 
-	ulog_open(-1, -1, "block");
+	ulog_open(log_channels(), -1, "block");
 	ulog_threshold(LOG_NOTICE);
 
 	if (!strcmp(base, "swapon"))
