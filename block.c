@@ -40,6 +40,7 @@
 #include <libubox/blobmsg_json.h>
 #include <libubox/list.h>
 #include <libubox/ulog.h>
+#include <libubox/usock.h>
 #include <libubox/utils.h>
 #include <libubox/vlist.h>
 #include <libubus.h>
@@ -981,9 +982,53 @@ static int print_block_info(struct probe_info *pr)
 	return 0;
 }
 
+static void log_check_line(const char *name, char *line, size_t len)
+{
+	if (!len)
+		return;
+
+	line[len] = '\0';
+	ULOG_NOTE("%s: %s\n", name, line);
+}
+
+/* read to EOF: a full pipe blocks the checker, a closed one can kill it */
+static void log_check_output(const char *ckfs, int fd)
+{
+	const char *name = strrchr(ckfs, '/') ? strrchr(ckfs, '/') + 1 : ckfs;
+	char buf[256], line[256];
+	size_t len = 0;
+	ssize_t i, n;
+
+	while (1) {
+		n = read(fd, buf, sizeof(buf));
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n < 0)
+			ULOG_ERR("check_filesystem: reading %s output: %s\n",
+				 ckfs, strerror(errno));
+		if (n <= 0)
+			break;
+
+		/* progress lines end with a carriage return */
+		for (i = 0; i < n; i++) {
+			if (buf[i] != '\n' && buf[i] != '\r') {
+				line[len++] = buf[i];
+				if (len < sizeof(line) - 1)
+					continue;
+			}
+			log_check_line(name, line, len);
+			len = 0;
+		}
+	}
+
+	log_check_line(name, line, len);
+	close(fd);
+}
+
 static void check_filesystem(struct probe_info *pr)
 {
 	pid_t pid;
+	int out[2];
 	struct stat statbuf;
 	const char *e2fsck = "/usr/sbin/e2fsck";
 	const char *f2fsck = "/usr/sbin/fsck.f2fs";
@@ -1016,29 +1061,61 @@ static void check_filesystem(struct probe_info *pr)
 		return;
 	}
 
+	if (pipe2(out, O_CLOEXEC)) {
+		ULOG_WARN("check_filesystem: %s output not logged: %s\n",
+			  ckfs, strerror(errno));
+		out[0] = out[1] = -1;
+	}
+
 	pid = fork();
 	if (!pid) {
+		if (out[1] >= 0) {
+			/* dup2() onto itself keeps FD_CLOEXEC */
+			if (out[1] <= STDERR_FILENO)
+				fcntl(out[1], F_SETFD, 0);
+			dup2(out[1], STDOUT_FILENO);
+			dup2(out[1], STDERR_FILENO);
+		}
 		if(!strncmp(pr->type, "f2fs", 4)) {
 			execl(ckfs, ckfs, "-a", pr->dev, NULL);
-			exit(EXIT_FAILURE);
 		} else if(!strncmp(pr->type, "btrfs", 5)) {
 			execl(ckfs, ckfs, "--repair", pr->dev, NULL);
-			exit(EXIT_FAILURE);
 		} else if(!strncmp(pr->type, "ntfs", 4)) {
 			execl(ckfs, ckfs, "-b", pr->dev, NULL);
-			exit(EXIT_FAILURE);
 		} else {
 			execl(ckfs, ckfs, "-p", pr->dev, NULL);
-			exit(EXIT_FAILURE);
 		}
+		/* not 1, which means errors corrected for e2fsck */
+		dprintf(STDERR_FILENO, "exec %s: %s\n", ckfs, strerror(errno));
+		_exit(127);
 	} else if (pid > 0) {
+		pid_t ret;
 		int status;
 
-		waitpid(pid, &status, 0);
+		if (out[1] >= 0)
+			close(out[1]);
+		if (out[0] >= 0)
+			log_check_output(ckfs, out[0]);
+
+		while ((ret = waitpid(pid, &status, 0)) < 0 && errno == EINTR)
+			;
+
+		if (ret != pid) {
+			ULOG_ERR("check_filesystem: waiting for %s: %s\n",
+				 ckfs, strerror(errno));
+			return;
+		}
 		if (WIFEXITED(status) && WEXITSTATUS(status))
 			ULOG_ERR("check_filesystem: %s returned %d\n", ckfs, WEXITSTATUS(status));
 		if (WIFSIGNALED(status))
 			ULOG_ERR("check_filesystem: %s terminated by %s\n", ckfs, strsignal(WTERMSIG(status)));
+	} else {
+		ULOG_ERR("check_filesystem: cannot run %s: %s\n",
+			 ckfs, strerror(errno));
+		if (out[0] >= 0) {
+			close(out[0]);
+			close(out[1]);
+		}
 	}
 }
 
@@ -2453,13 +2530,30 @@ static int main_swapoff(int argc, char **argv)
 	return 0;
 }
 
+/* syslog drops messages while the log service is not running, as at boot */
+static int log_channels(void)
+{
+	const char *preinit = getenv("PREINIT");
+	int fd;
+
+	if ((preinit && !strcmp(preinit, "1")) || isatty(STDOUT_FILENO))
+		return -1;
+
+	fd = usock(USOCK_UNIX | USOCK_UDP, "/dev/log", NULL);
+	if (fd < 0)
+		return ULOG_KMSG;
+
+	close(fd);
+	return -1;
+}
+
 int main(int argc, char **argv)
 {
 	char *base = basename(*argv);
 
 	umask(0);
 
-	ulog_open(-1, -1, "block");
+	ulog_open(log_channels(), -1, "block");
 	ulog_threshold(LOG_NOTICE);
 
 	if (!strcmp(base, "swapon"))
