@@ -83,7 +83,7 @@ static struct volume *fit_volume_find(char *name)
 	strncpy(p->dev.devpathstr, fname, DEVPATHSTR_SIZE);
 	p->v.drv = &fit_driver;
 	p->v.blk = p->dev.devpathstr;
-	p->v.name = name;
+	p->v.name = strdup(name);
 
 	return &p->v;
 }

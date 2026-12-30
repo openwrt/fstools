@@ -52,6 +52,7 @@ extern int find_overlay_mount(char *overlay);
 extern char* find_mount(char *mp);
 extern char* find_mount_point(char *block, int root_only);
 extern int find_filesystem(char *fs);
+extern int find_mtd_index(const char *name);
 
 extern int jffs2_switch(struct volume *v);
 
@@ -63,5 +64,10 @@ extern void overlay_delete(const char *dir, bool keep_sysupgrade);
 enum fs_state fs_state_get(const char *dir);
 int fs_state_set(const char *dir, enum fs_state state);
 void selinux_restorecon(char *overlaydir);
+
+/* Largest buffer for an overlay name, including the terminating NUL */
+#define FSTOOLS_OVERLAY_NAME_LEN 256
+
+char *fstools_overlay_name(char *name, size_t len);
 
 #endif

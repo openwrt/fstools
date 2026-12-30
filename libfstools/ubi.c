@@ -59,7 +59,7 @@ static int ubi_volume_init(struct volume *v)
 	if (read_uint_from_file(voldir, "data_bytes", &volsize))
 		return -1;
 
-	v->name = volname;
+	v->name = strdup(volname);
 	v->type = UBIVOLUME;
 	v->size = volsize;
 	v->blk = strdup(voldev);

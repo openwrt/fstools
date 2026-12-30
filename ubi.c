@@ -24,6 +24,7 @@
 #include <libubox/ulog.h>
 
 #include "libubi/libubi-tiny.h"
+#include "libfstools/libfstools.h"
 
 static int print_usage(void)
 {
@@ -36,38 +37,9 @@ static int print_usage(void)
 	return -1;
 }
 
-static int mtd_find_index(char *name)
-{
-	FILE *fp = fopen("/proc/mtd", "r");
-	char line[256];
-	char *index = NULL;
-
-	if (!fp)
-		return -1;
-
-	while (!index && fgets(line, sizeof(line), fp)) {
-		if (strstr(line, name)) {
-			char *eol = strstr(line, ":");
-
-			if (!eol)
-				continue;
-
-			*eol = '\0';
-			index = &line[3];
-		}
-	}
-
-	fclose(fp);
-
-	if (!index)
-		return -1;
-
-	return atoi(index);
-}
-
 static int mtd_find(char *name, char *ret)
 {
-	int index = mtd_find_index(name);
+	int index = find_mtd_index(name);
 	if (index < 0)
 		return -1;
 
@@ -78,7 +50,7 @@ static int mtd_find(char *name, char *ret)
 
 static int ubi_find(libubi_t libubi, char *name, char *ret)
 {
-	int index = mtd_find_index(name);
+	int index = find_mtd_index(name);
 	int ubi = 0;
 
 	while (ubi_dev_present(libubi, ubi))
@@ -101,10 +73,14 @@ static int ubi_find(libubi_t libubi, char *name, char *ret)
 
 static int volume_find(libubi_t libubi, char *name, char *ret)
 {
-	int index = mtd_find_index(name);
 	struct ubi_vol_info vol;
+	char mtd[64];
+	int index;
 	int ubi = 0;
 
+	/* the volume is on the MTD partition <name>_ubi */
+	snprintf(mtd, sizeof(mtd), "%s_ubi", name);
+	index = find_mtd_index(mtd);
 	if (index < 0)
 		return -1;
 
@@ -313,6 +289,8 @@ static int main_info(void)
 
 int main(int argc, char **argv)
 {
+	char dataname[UBI_MAX_VOLUME_NAME + 1] = "rootfs_data";
+
 	if (argc > 1 && !strcmp(argv[1], "info"))
 		return main_info();
 
@@ -326,7 +304,11 @@ int main(int argc, char **argv)
 		return main_image("rootfs", argv[2], NULL);
 
 	} else if (!strcmp(argv[1], "overlay")) {
-		return main_image("rootfs", argv[2], "rootfs_data");
+		if (!fstools_overlay_name(dataname, sizeof(dataname))) {
+			ULOG_ERR("invalid fstools_overlay_name\n");
+			return -1;
+		}
+		return main_image("rootfs", argv[2], dataname);
 
 	} else if (!strcmp(argv[1], "detach")) {
 		return main_detach(argv[2]);

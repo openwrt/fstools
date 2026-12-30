@@ -309,7 +309,7 @@ jffs2_switch(struct volume *v)
 	volume_init(v);
 	mp = find_mount_point(v->blk, 0);
 	if (mp) {
-		ULOG_ERR("rootfs_data:%s is already mounted as %s\n", v->blk, mp);
+		ULOG_ERR("%s:%s is already mounted as %s\n", v->name, v->blk, mp);
 		return -1;
 	}
 
@@ -435,7 +435,7 @@ int mount_overlay(struct volume *v)
 
 	mp = find_mount_point(v->blk, 0);
 	if (mp) {
-		ULOG_ERR("rootfs_data:%s is already mounted as %s\n", v->blk, mp);
+		ULOG_ERR("%s:%s is already mounted as %s\n", v->name, v->blk, mp);
 		return -1;
 	}
 
@@ -444,8 +444,8 @@ int mount_overlay(struct volume *v)
 		return err;
 
 	/*
-	 * Check for extroot config in overlay (rootfs_data) and if present then
-	 * prefer it over rootfs_data.
+	 * Check for extroot config in the selected overlay volume and prefer
+	 * extroot when configured.
 	 */
 	if (!mount_extroot(overlay_mp)) {
 		ULOG_INFO("switched to extroot\n");
