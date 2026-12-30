@@ -55,7 +55,7 @@ char *read_string_from_file(const char *dirname, const char *filename, char *buf
 /* adapted from procd/utils.c -> should go to libubox */
 char *get_var_from_file(const char *filename, const char *name, char *out, int len)
 {
-	char line[1024], *c, *sptr;
+	char line[4096], *c, *sptr;
 
 	int fd = open(filename, O_RDONLY);
 	if (fd == -1)
