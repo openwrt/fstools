@@ -95,5 +95,5 @@ TARGET_LINK_LIBRARIES(snapshot_tool fstools)
 INSTALL(TARGETS snapshot_tool RUNTIME DESTINATION sbin)
 
 ADD_EXECUTABLE(ubi ubi.c)
-TARGET_LINK_LIBRARIES(ubi ubi-utils ubox)
+TARGET_LINK_LIBRARIES(ubi fstools ubi-utils ubox)
 INSTALL(TARGETS ubi RUNTIME DESTINATION sbin)
