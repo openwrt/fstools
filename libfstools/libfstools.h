@@ -52,6 +52,7 @@ extern int find_overlay_mount(char *overlay);
 extern char* find_mount(char *mp);
 extern char* find_mount_point(char *block, int root_only);
 extern int find_filesystem(char *fs);
+extern int find_mtd_index(const char *name);
 
 extern int jffs2_switch(struct volume *v);
 

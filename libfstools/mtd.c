@@ -118,27 +118,21 @@ static int mtd_volume_load(struct mtd_volume *p)
 	return 0;
 }
 
-static char* mtd_find_index(char *name)
+int find_mtd_index(const char *name)
 {
 	FILE *fp = fopen("/proc/mtd", "r");
-	static char line[256];
-	char *index = NULL;
+	char line[256];
+	char mtdname[sizeof(line)];
+	int index = -1;
 
-	if(!fp)
-		return index;
+	if (!fp)
+		return -1;
 
-	while (!index && fgets(line, sizeof(line), fp)) {
-		char *ret;
-
-		if ((ret = strstr(line, name)) && (ret[strlen(name)] == '"')) {
-			char *eol = strstr(line, ":");
-
-			if (!eol)
-				continue;
-
-			*eol = '\0';
-			index = &line[3];
-		}
+	/* names are quoted in /proc/mtd */
+	snprintf(mtdname, sizeof(mtdname), "\"%s\"", name);
+	while (fgets(line, sizeof(line), fp)) {
+		if (strstr(line, mtdname) && sscanf(line, "mtd%d:", &index) == 1)
+			break;
 	}
 
 	fclose(fp);
@@ -148,12 +142,12 @@ static char* mtd_find_index(char *name)
 
 static struct volume *mtd_volume_find(char *name)
 {
-	char *idx = mtd_find_index(name);
+	int idx = find_mtd_index(name);
 	struct mtd_volume *p;
 	struct volume *v;
 	char buffer[32];
 
-	if (!idx)
+	if (idx < 0)
 		return NULL;
 
 	p = calloc(1, sizeof(struct mtd_volume));
@@ -163,13 +157,13 @@ static struct volume *mtd_volume_find(char *name)
 	v = &p->v;
 	v->name = strdup(name);
 	v->drv = &mtd_driver;
-	p->idx = atoi(idx);
+	p->idx = idx;
 	p->fd = -1;
 
-	snprintf(buffer, sizeof(buffer), "/dev/mtdblock%s", idx);
+	snprintf(buffer, sizeof(buffer), "/dev/mtdblock%d", idx);
 	v->blk = strdup(buffer);
 
-	snprintf(buffer, sizeof(buffer), "/dev/mtd%s", idx);
+	snprintf(buffer, sizeof(buffer), "/dev/mtd%d", idx);
 	p->chr = strdup(buffer);
 
 	if (mtd_volume_load(p)) {
