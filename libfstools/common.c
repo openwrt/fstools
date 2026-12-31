@@ -173,6 +173,8 @@ int block_volume_format(struct volume *v, uint64_t offset, const char *bdev)
 	int fd;
 	__u32 deadc0de;
 	size_t sz;
+	/* f2fs block size should match kernel's page size */
+	long pagesize;
 
 	switch (volume_identify(v)) {
 	case FS_DEADCODE:
@@ -217,12 +219,14 @@ int block_volume_format(struct volume *v, uint64_t offset, const char *bdev)
 do_format:
 		ULOG_INFO("overlay filesystem in %s has not been formatted yet\n", v->blk);
 		if (use_f2fs(v, offset, bdev)) {
+			pagesize = sysconf(_SC_PAGESIZE);
+			ULOG_INFO("Initializing f2fs filesystem with block size %ld ...\n", pagesize);
 			if (use_f2fs_compression()) {
 				ULOG_INFO("f2fs overlay compression enabled\n");
 				snprintf(str, sizeof(str),
-					 "mkfs.f2fs -q -f -O extra_attr,compression -l rootfs_data %s", v->blk);
+					 "mkfs.f2fs -q -f -b %ld -O extra_attr,compression -l rootfs_data %s", pagesize, v->blk);
 			} else {
-				snprintf(str, sizeof(str), "mkfs.f2fs -q -f -l rootfs_data %s", v->blk);
+				snprintf(str, sizeof(str), "mkfs.f2fs -q -b %ld -f -l rootfs_data %s", pagesize, v->blk);
 			}
 		} else {
 			snprintf(str, sizeof(str), "mkfs.ext4 -q -F -L rootfs_data %s", v->blk);
